@@ -1,0 +1,12 @@
+<?php
+function env_load($path){$out=[];foreach(@file($path,FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES)?:[] as $line){if($line[0]==='#'||strpos($line,'=')===false)continue;[$k,$v]=explode('=',$line,2);$out[trim($k)]=trim($v);}return $out;}
+$ENV=env_load(__DIR__.'/../.env');function envv($k,$d=null){global $ENV;return $ENV[$k]??$d;}
+function db(){static $pdo;if(!$pdo){$dsn='mysql:host='.envv('DB_HOST','127.0.0.1').';dbname='.envv('DB_NAME').';charset=utf8mb4';$pdo=new PDO($dsn,envv('DB_USER'),envv('DB_PASS'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);}return $pdo;}
+function json_out($data,$code=200){http_response_code($code);header('Content-Type: application/json; charset=utf-8');echo json_encode($data,JSON_UNESCAPED_UNICODE);exit;}
+function body(){$raw=file_get_contents('php://input');$j=json_decode($raw,true);return is_array($j)?$j:$_POST;} function now(){return date('Y-m-d H:i:s');}
+function b64u($s){return rtrim(strtr(base64_encode($s),'+/','-_'),'=');} function b64ud($s){return base64_decode(strtr($s,'-_','+/'));}
+function jwt_sign($payload){$h=b64u(json_encode(['typ'=>'JWT','alg'=>'HS256']));$p=b64u(json_encode($payload));$sig=b64u(hash_hmac('sha256',"$h.$p",envv('JWT_SECRET'),true));return "$h.$p.$sig";}
+function jwt_verify($jwt){$parts=explode('.',$jwt);if(count($parts)!==3)return[false,null,'malformed'];[$h,$p,$s]=$parts;$expected=b64u(hash_hmac('sha256',"$h.$p",envv('JWT_SECRET'),true));if(!hash_equals($expected,$s))return[false,null,'bad_signature'];$payload=json_decode(b64ud($p),true);if(!$payload)return[false,null,'bad_payload'];if(($payload['exp']??0)<time())return[false,$payload,'expired'];$stmt=db()->prepare('SELECT revoked_at FROM token_sessions WHERE jti=?');$stmt->execute([$payload['jti']??'']);$row=$stmt->fetch();if(!$row)return[false,$payload,'unknown_session'];if($row['revoked_at'])return[false,$payload,'revoked'];return[true,$payload,null];}
+function bearer(){$h=$_SERVER['HTTP_AUTHORIZATION']??'';if(preg_match('/Bearer\s+(.*)$/i',$h,$m))return trim($m[1]);return null;}
+function app_by_id($appId){$s=db()->prepare('SELECT * FROM client_apps WHERE app_id=?');$s->execute([$appId]);return $s->fetch();}
+function security_event($type,$severity='medium',$detail='',$appId=null,$userId=null){$s=db()->prepare('INSERT INTO security_events(app_id,user_id,event_type,severity,detail,ip,created_at) VALUES(?,?,?,?,?,?,?)');$s->execute([$appId,$userId,$type,$severity,$detail,$_SERVER['REMOTE_ADDR']??'',now()]);}
